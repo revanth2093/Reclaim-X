@@ -2,8 +2,9 @@ import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import { env } from './config/env.js';
-import { getDbStatus } from './config/db.js';
+import { connectDb, getDbStatus } from './config/db.js';
 import { checkGeminiHealth, getGeminiStatus } from './config/gemini.js';
+import { processPendingJobsOnce } from './services/job.service.js';
 import { errorHandler, notFoundHandler } from './middleware/error.js';
 
 import authRoutes from './routes/auth.routes.js';
@@ -25,14 +26,38 @@ export function createApp() {
   );
   app.use(
     cors({
-      origin: env.clientOrigin,
+      origin(origin, callback) {
+        // Requests without an Origin header (e.g. health checks and cron) are not browser CORS requests.
+        if (!origin || env.clientOrigins.includes(origin)) return callback(null, true);
+        return callback(new Error('Origin is not allowed by CORS'));
+      },
       credentials: true,
     })
   );
   app.use(express.json({ limit: '2mb' }));
   app.use(express.urlencoded({ extended: true, limit: '2mb' }));
 
+  // Vercel instances are ephemeral: open/reuse the Mongo connection for each warm instance
+  // before touching any persistent API state. Health remains available when Mongo is down.
+  app.use('/api', async (req, res, next) => {
+    if (req.path === '/health') return next();
+    try {
+      await connectDb();
+      return next();
+    } catch {
+      return res.status(503).json({
+        data: null,
+        error: 'Backend database is temporarily unavailable; please retry shortly.',
+      });
+    }
+  });
+
   app.get('/api/health', async (req, res) => {
+    try {
+      await connectDb();
+    } catch {
+      // Report readiness below without returning connection details or credentials.
+    }
     const liveProbe = req.query.live === '1';
     const ai = liveProbe ? await checkGeminiHealth({ liveProbe: true }) : getGeminiStatus();
     const db = getDbStatus();
@@ -43,23 +68,29 @@ export function createApp() {
         ready,
         timeUtc: new Date().toISOString(),
         campusDefault: env.campusDefault,
-        db,
+        db: { ...db, error: ready || !db.error ? null : 'Database connection unavailable' },
         ai,
       },
       error: null,
     });
   });
 
-  app.use('/api', (req, res, next) => {
-    if (req.path === '/health') return next();
-    const db = getDbStatus();
-    if (!db.connected) {
-      return res.status(503).json({
-        data: null,
-        error: 'Backend database is initializing; please retry shortly.',
-      });
+  // Vercel Cron invokes this endpoint with Authorization: Bearer <CRON_SECRET>.
+  // Job progress, revisions and leases are stored in MongoDB, so cold starts do not lose work.
+  app.get('/api/jobs/process', async (req, res, next) => {
+    if (!env.cronSecret) {
+      return res.status(503).json({ data: null, error: 'Job processing is not configured.' });
     }
-    return next();
+    const authorization = req.get('authorization') || '';
+    if (authorization !== `Bearer ${env.cronSecret}`) {
+      return res.status(401).json({ data: null, error: 'Unauthorized.' });
+    }
+    try {
+      const processed = await processPendingJobsOnce();
+      return res.json({ data: { processed }, error: null });
+    } catch (err) {
+      return next(err);
+    }
   });
 
   app.use('/api/auth', authRoutes);
@@ -76,3 +107,8 @@ export function createApp() {
 
   return app;
 }
+
+// Vercel's Express runtime requires a callable default export. Keep the factory named
+// export for tests and the standalone development server.
+const app = createApp();
+export default app;

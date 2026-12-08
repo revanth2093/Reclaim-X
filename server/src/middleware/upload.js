@@ -1,8 +1,7 @@
 import multer from 'multer';
 import crypto from 'node:crypto';
-import fs from 'node:fs/promises';
 import path from 'node:path';
-import { env } from '../config/env.js';
+import { getGridFSBucket } from '../config/db.js';
 
 const MAX_FILE_SIZE = 5 * 1024 * 1024; // 5MB
 
@@ -45,6 +44,20 @@ export function detectImageMime(buffer) {
   return null;
 }
 
+async function storeInGridFS(file, metadata) {
+  const bucket = getGridFSBucket();
+  const stream = bucket.openUploadStream(metadata.filename, {
+    contentType: metadata.mimeType,
+    metadata: { mediaId: metadata.mediaId, originalName: metadata.originalName },
+  });
+  await new Promise((resolve, reject) => {
+    stream.once('error', reject);
+    stream.once('finish', resolve);
+    stream.end(file.buffer);
+  });
+  return stream.id;
+}
+
 export const handleImageUpload = [
   (req, res, next) => {
     upload.array('images', 3)(req, res, (err) => {
@@ -55,6 +68,7 @@ export const handleImageUpload = [
     });
   },
   async (req, res, next) => {
+    const saved = [];
     try {
       const files = req.files || [];
       if (files.length === 0) {
@@ -62,43 +76,38 @@ export const handleImageUpload = [
         return next();
       }
 
-      await fs.mkdir(env.privateUploadsDir, { recursive: true });
-      const saved = [];
+      // Validate every file before writing any of them to persistent storage.
+      const prepared = files.map((file) => ({ file, detected: detectImageMime(file.buffer) }));
+      if (prepared.some(({ detected }) => !detected)) {
+        return res.status(400).json({
+          data: null,
+          error: 'Unsupported or corrupted image file. Only valid JPEG, PNG, and WebP up to 5MB are allowed.',
+        });
+      }
 
-      for (const file of files) {
-        const detected = detectImageMime(file.buffer);
-        if (!detected) {
-          // Clean up any already written files in this request
-          await Promise.all(
-            saved.map((item) => fs.unlink(path.join(env.privateUploadsDir, item.filename)).catch(() => {}))
-          );
-          return res.status(400).json({
-            data: null,
-            error: 'Unsupported or corrupted image file. Only valid JPEG, PNG, and WebP up to 5MB are allowed.',
-          });
-        }
-
+      for (const { file, detected } of prepared) {
         const mediaId = crypto.randomUUID();
         const filename = `${mediaId}${detected.ext}`;
-        const destPath = path.resolve(env.privateUploadsDir, filename);
-        if (!destPath.startsWith(path.resolve(env.privateUploadsDir))) {
-          return res.status(400).json({ data: null, error: 'Invalid upload path' });
-        }
-
-        await fs.writeFile(destPath, file.buffer);
-        saved.push({
+        const media = {
           mediaId,
           filename,
           originalName: path.basename(file.originalname || filename).slice(0, 120),
           mimeType: detected.mimeType,
           size: file.size,
-          buffer: file.buffer, // passed to Vision agent if immediate, never persisted to DB
-        });
+          buffer: file.buffer, // retained for existing in-request AI consumers
+        };
+        media.gridFsId = await storeInGridFS(file, media);
+        saved.push(media);
       }
 
       req.validatedMedia = saved;
       return next();
     } catch (err) {
+      await Promise.all(
+        saved.map(({ gridFsId }) =>
+          getGridFSBucket().delete(gridFsId).catch(() => {})
+        )
+      );
       return next(err);
     }
   },

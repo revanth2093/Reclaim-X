@@ -3,8 +3,11 @@ import { Report } from '../models/Report.js';
 import { analyzeReportAttributes, runInvestigationCycle } from '../agents/orchestrator.js';
 import { generateRunToken } from '../utils/crypto.js';
 import { logger } from '../utils/logger.js';
+import { env } from '../config/env.js';
 
-const LEASE_DURATION_MS = 45 * 1000;
+// Longer than the maximum Vercel request lifetime so a crashed invocation is not raced;
+// persisted leases let another invocation reclaim the work after expiry.
+const LEASE_DURATION_MS = env.isServerless ? 2 * 60 * 1000 : 45 * 1000;
 const POLL_INTERVAL_MS = 1800;
 
 let workerTimer = null;
@@ -26,9 +29,7 @@ export async function wakeCompatibleInvestigationsForFoundReport(foundReport) {
     state: { $in: ['OPEN', 'WAITING_MATCH', 'WAITING_EVIDENCE', 'CANDIDATE_FOUND'] },
     userId: { $ne: foundReport.userId },
   };
-  if (allowedCategories) {
-    filter.category = { $in: allowedCategories };
-  }
+  if (allowedCategories) filter.category = { $in: allowedCategories };
 
   const matchingLostReports = await Report.find(filter).select('_id').limit(50);
   if (matchingLostReports.length === 0) return 0;
@@ -62,13 +63,15 @@ export async function processPendingJobsOnce() {
 
 async function runPendingJobsTick() {
   const now = new Date();
+  const maxFoundReports = env.isServerless ? 1 : 3;
+  const maxInvestigations = env.isServerless ? 1 : 4;
 
-  // 1. Process any pending FOUND reports first so their attributes/embeddings are ready
+  // Pending report analysis is durable in MongoDB and will be retried on later cron ticks.
   const pendingFoundReports = await Report.find({
     type: 'FOUND',
     'analysisStatus.status': 'PENDING',
     state: { $nin: ['RECOVERED', 'CLOSED'] },
-  }).limit(3);
+  }).limit(maxFoundReports);
 
   for (const found of pendingFoundReports) {
     try {
@@ -82,9 +85,9 @@ async function runPendingJobsTick() {
     }
   }
 
-  // 2. Acquire lease via atomic CAS on pending investigations (including expired leases)
+  // Atomic DB lease/CAS keeps concurrent invocations from processing the same revision.
   let processedCount = 0;
-  for (let i = 0; i < 4; i += 1) {
+  for (let i = 0; i < maxInvestigations; i += 1) {
     const runToken = generateRunToken();
     const leaseUntil = new Date(Date.now() + LEASE_DURATION_MS);
 
@@ -113,7 +116,6 @@ async function runPendingJobsTick() {
     try {
       await runInvestigationCycle(inv._id);
 
-      // Mark only the revision we processed; if newer evidence arrived concurrently, stay QUEUED
       const latest = await Investigation.findOne({ _id: inv._id, runToken });
       if (latest) {
         const hasNewerWork = latest.evidenceRevision > targetRevision;
@@ -155,7 +157,7 @@ async function runPendingJobsTick() {
 }
 
 export function startInvestigationWorker() {
-  if (workerStarted) return;
+  if (env.isServerless || workerStarted) return;
   workerStarted = true;
   acceptsTicks = true;
 
@@ -185,8 +187,6 @@ export async function stopInvestigationWorker() {
     clearTimeout(workerTimer);
     workerTimer = null;
   }
-  if (activeTickPromise) {
-    await activeTickPromise;
-  }
+  if (activeTickPromise) await activeTickPromise;
   logger.info('Durable investigation worker stopped');
 }

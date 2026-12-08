@@ -23,6 +23,11 @@ export function sanitizeReportForOwner(report) {
   return obj;
 }
 
+function kickWorkerLocally(callback) {
+  if (env.isServerless || env.nodeEnv === 'test' || process.env.NODE_ENV === 'test') return;
+  setImmediate(callback);
+}
+
 export async function createReport({ user, data, mediaList = [] }) {
   const occurredAtDate = new Date(data.occurredAt);
   if (Number.isNaN(occurredAtDate.getTime())) {
@@ -90,12 +95,8 @@ export async function createReport({ user, data, mediaList = [] }) {
       jobStatus: 'QUEUED',
     });
 
-    // Trigger immediate non-blocking worker kick in non-test environments
-    if (env.nodeEnv !== 'test' && process.env.NODE_ENV !== 'test') {
-      setImmediate(() => {
-        processPendingJobsOnce().catch(() => {});
-      });
-    }
+    // Local worker handles low-latency execution; serverless work is picked up by the protected cron.
+    kickWorkerLocally(() => processPendingJobsOnce().catch(() => {}));
 
     return {
       report: sanitizeReportForOwner(report),
@@ -103,18 +104,15 @@ export async function createReport({ user, data, mediaList = [] }) {
     };
   }
 
-  // FOUND report: analyze immediately or queue via worker, and wake waiting LOST investigations
-  if (env.nodeEnv !== 'test' && process.env.NODE_ENV !== 'test') {
-    setImmediate(async () => {
-      try {
-        const { report: analyzed } = await analyzeReportAttributes(report);
-        await wakeCompatibleInvestigationsForFoundReport(analyzed);
-        await processPendingJobsOnce();
-      } catch {
-        // Worker will retry pending FOUND report automatically
-      }
-    });
-  }
+  kickWorkerLocally(async () => {
+    try {
+      const { report: analyzed } = await analyzeReportAttributes(report);
+      await wakeCompatibleInvestigationsForFoundReport(analyzed);
+      await processPendingJobsOnce();
+    } catch {
+      // Pending report analysis remains in MongoDB for a later worker/cron retry.
+    }
+  });
 
   return {
     report: sanitizeReportForOwner(report),
@@ -196,19 +194,15 @@ export async function submitInvestigationAnswer({ investigationId, user, questio
   question.answeredAt = new Date();
 
   if (question.targetRole === 'OWNER') {
-    // Enrich lost report publicAttributes for matching based on featureKey
     const attrs = targetReport.publicAttributes || {};
     if (question.featureKey === 'primaryColor') attrs.primaryColor = answer;
     else if (question.featureKey === 'brand') attrs.brand = answer;
     else if (question.featureKey === 'model') attrs.model = answer;
     else if (question.featureKey === 'shape_material') attrs.shape = answer;
-    else {
-      attrs.distinguishingMarks = [...(attrs.distinguishingMarks || []), answer];
-    }
+    else attrs.distinguishingMarks = [...(attrs.distinguishingMarks || []), answer];
     targetReport.publicAttributes = attrs;
     await targetReport.save();
   } else if (question.targetRole === 'FINDER') {
-    // Store finder answer strictly inside privateEvidence — never leaked to claimants!
     targetReport.privateEvidence = targetReport.privateEvidence || {};
     targetReport.privateEvidence.finderAnswers = targetReport.privateEvidence.finderAnswers || [];
     targetReport.privateEvidence.finderAnswers.push({
@@ -236,12 +230,7 @@ export async function submitInvestigationAnswer({ investigationId, user, questio
     eventKey: `answer:${inv._id}:${question.questionId}`,
   });
 
-  if (env.nodeEnv !== 'test' && process.env.NODE_ENV !== 'test') {
-    setImmediate(() => {
-      processPendingJobsOnce().catch(() => {});
-    });
-  }
-
+  kickWorkerLocally(() => processPendingJobsOnce().catch(() => {}));
   return inv;
 }
 

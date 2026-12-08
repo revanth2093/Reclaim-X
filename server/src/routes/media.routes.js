@@ -1,9 +1,11 @@
 import { Router } from 'express';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { pipeline } from 'node:stream/promises';
 import { authenticate } from '../middleware/auth.js';
 import { Report } from '../models/Report.js';
 import { env } from '../config/env.js';
+import { getGridFSBucket } from '../config/db.js';
 import { HttpError } from '../middleware/error.js';
 
 const router = Router();
@@ -34,19 +36,27 @@ router.get('/:id', authenticate, async (req, res, next) => {
     const ref = report.imageRefs.find((r) => r.mediaId === mediaId);
     if (!ref) throw new HttpError(404, 'Media reference missing');
 
-    const safeFilename = path.basename(ref.filename);
-    const fullPath = path.resolve(env.privateUploadsDir, safeFilename);
-    if (!fullPath.startsWith(path.resolve(env.privateUploadsDir))) {
-      throw new HttpError(400, 'Invalid media path');
-    }
-
-    await fs.access(fullPath);
     res.setHeader('Content-Type', ref.mimeType);
     res.setHeader('Cache-Control', 'private, no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    return res.sendFile(fullPath);
+
+    const bucket = getGridFSBucket();
+    const [storedFile] = await bucket.find({ filename: ref.filename }).sort({ uploadDate: -1 }).limit(1).toArray();
+    if (storedFile) {
+      return await pipeline(bucket.openDownloadStream(storedFile._id), res);
+    }
+
+    // Read legacy local uploads for existing local installations; new uploads always use GridFS.
+    const safeFilename = path.basename(ref.filename);
+    const fullPath = path.resolve(env.privateUploadsDir, safeFilename);
+    if (!fullPath.startsWith(`${path.resolve(env.privateUploadsDir)}${path.sep}`)) {
+      throw new HttpError(400, 'Invalid media path');
+    }
+    await fs.access(fullPath);
+    return await pipeline((await import('node:fs')).createReadStream(fullPath), res);
   } catch (err) {
-    if (err.code === 'ENOENT') {
+    if (res.headersSent) return res.destroy(err);
+    if (err.code === 'ENOENT' || err.code === 'FileNotFound') {
       return next(new HttpError(404, 'Media file missing from private storage'));
     }
     return next(err);
