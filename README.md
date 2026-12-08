@@ -42,7 +42,12 @@ ALLOW_IN_MEMORY_DB=true
 ```
 > **Note**: When `ALLOW_IN_MEMORY_DB=true` and no local MongoDB daemon is running on `27017`, the server automatically boots an isolated in-memory MongoDB instance for local development. Because `npm run seed` runs as a separate CLI process, in-memory data created by `seed.js` does not persist across processes — use a persistent `MONGODB_URI` (local `mongod` or Atlas) when seeding separately, or start the server against your persistent MongoDB instance first.
 
-For Vercel, configure `MONGODB_URI`, `JWT_SECRET`, `HMAC_SECRET`, `GEMINI_API_KEY`, and `CLIENT_ORIGIN` as environment variables. API requests initialize and reuse the MongoDB connection; private image uploads use MongoDB GridFS, and the persistent investigation worker only starts with the local server.
+For Vercel, configure the backend's `MONGODB_URI`, `JWT_SECRET`, `HMAC_SECRET`, `GEMINI_API_KEY`, and `CLIENT_ORIGIN` as environment variables. Set `CLIENT_ORIGIN` to the exact frontend origin (or a comma-separated allowlist of production/preview origins). API requests initialize and reuse the MongoDB connection; private image uploads use MongoDB GridFS, and the persistent investigation worker only starts with the local server.
+
+### Vercel Frontend Deployment
+Set the frontend Vercel project's Root Directory to `client`; `client/vercel.json` builds the Vite app to `dist` and rewrites frontend routes to `index.html` for React Router. `client/.env.production` sets `VITE_API_URL` to the deployed Express backend origin; `/api` is appended automatically and duplicate `/api` suffixes are avoided. Vite injects this value at build time. Locally, leave it unset: the existing Vite `/api` proxy continues forwarding to `http://127.0.0.1:5000`. The root `vercel.json` also supports deploying the frontend from the repository root.
+
+All JSON API calls and authenticated private-image fetches use the same API base and bearer token. No cookie-based authentication is required. The backend accepts configured `CLIENT_ORIGIN` origins plus the production frontend origin; add any preview domains to the comma-separated `CLIENT_ORIGIN` allowlist as needed.
 
 ### 3. Seed Fictional Demo Data (Persistent MongoDB)
 Set `SEED_STUDENT_PASSWORD`, `SEED_FINDER_PASSWORD`, and `SEED_ADMIN_PASSWORD` in `server/.env` before seeding. Use local-only passwords; the seed command refuses to run if any are unset.

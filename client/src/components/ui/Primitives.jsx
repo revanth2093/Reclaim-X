@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import { AlertTriangle, CheckCircle2, Clock, ShieldAlert, Sparkles } from 'lucide-react';
-import { getStoredToken } from '../../services/api.js';
+import { getApiUrl, getStoredToken } from '../../services/api.js';
 
 const STATE_STYLES = {
   OPEN: 'bg-champagne/40 text-espresso border-walnut/25',
@@ -59,7 +59,7 @@ export function PrivateMediaImage({ mediaId, alt = 'Uploaded evidence', classNam
     const token = getStoredToken();
     if (!mediaId || !token) return undefined;
 
-    fetch(`/api/media/${mediaId}`, {
+    fetch(getApiUrl(`/media/${mediaId}`), {
       headers: { Authorization: `Bearer ${token}` },
     })
       .then((res) => {

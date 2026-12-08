@@ -64,3 +64,50 @@ it('stores and reads Vercel private media through GridFS', async () => {
     env.isVercel = false;
   }
 });
+
+it('allows only explicitly configured frontend origins for credentialed CORS', async () => {
+  const previousClientOrigin = env.clientOrigin;
+  env.clientOrigin = 'https://reclaim-x.example, https://preview.reclaim-x.example';
+  const corsServer = createApp().listen(0);
+  await once(corsServer, 'listening');
+
+  try {
+    const response = await fetch(`http://127.0.0.1:${corsServer.address().port}/api/auth/login`, {
+      method: 'OPTIONS',
+      headers: {
+        Origin: 'https://preview.reclaim-x.example',
+        'Access-Control-Request-Method': 'POST',
+        'Access-Control-Request-Headers': 'authorization,content-type',
+      },
+    });
+
+    assert.equal(response.status, 204);
+    assert.equal(
+      response.headers.get('access-control-allow-origin'),
+      'https://preview.reclaim-x.example'
+    );
+    assert.equal(response.headers.get('access-control-allow-credentials'), 'true');
+    assert.match(response.headers.get('access-control-allow-headers'), /authorization/i);
+
+    const productionResponse = await fetch(
+      `http://127.0.0.1:${corsServer.address().port}/api/auth/signup`,
+      {
+        method: 'OPTIONS',
+        headers: {
+          Origin: 'https://reclaim-x-client.vercel.app',
+          'Access-Control-Request-Method': 'POST',
+          'Access-Control-Request-Headers': 'content-type',
+        },
+      }
+    );
+    assert.equal(
+      productionResponse.headers.get('access-control-allow-origin'),
+      'https://reclaim-x-client.vercel.app'
+    );
+  } finally {
+    env.clientOrigin = previousClientOrigin;
+    await new Promise((resolve, reject) => {
+      corsServer.close((err) => (err ? reject(err) : resolve()));
+    });
+  }
+});

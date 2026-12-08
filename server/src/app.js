@@ -18,6 +18,13 @@ import mediaRoutes from './routes/media.routes.js';
 
 export function createApp() {
   const app = express();
+  const allowedClientOrigins = env.clientOrigin
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+  if (!allowedClientOrigins.includes('https://reclaim-x-client.vercel.app')) {
+    allowedClientOrigins.push('https://reclaim-x-client.vercel.app');
+  }
 
   app.use(
     helmet({
@@ -26,7 +33,7 @@ export function createApp() {
   );
   app.use(
     cors({
-      origin: env.clientOrigin,
+      origin: allowedClientOrigins.length > 0 ? allowedClientOrigins : ['http://localhost:5173'],
       credentials: true,
     })
   );

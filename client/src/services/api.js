@@ -1,4 +1,14 @@
 const TOKEN_KEY = 'reclaim_x_token';
+const configuredApiUrl = import.meta.env.VITE_API_URL?.trim().replace(/\/+$/, '');
+const API_BASE_URL = configuredApiUrl
+  ? /\/api$/i.test(configuredApiUrl)
+    ? configuredApiUrl
+    : `${configuredApiUrl}/api`
+  : '/api';
+
+export function getApiUrl(path) {
+  return `${API_BASE_URL}${path.startsWith('/') ? path : `/${path}`}`;
+}
 
 export function getStoredToken() {
   return localStorage.getItem(TOKEN_KEY);
@@ -22,7 +32,7 @@ async function request(path, { method = 'GET', body, isMultipart = false } = {})
 
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     try {
-      const res = await fetch(`/api${path}`, {
+      const res = await fetch(getApiUrl(path), {
         method,
         headers,
         body: isMultipart ? body : body !== undefined ? JSON.stringify(body) : undefined,
