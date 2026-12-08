@@ -1,10 +1,9 @@
 import { Router } from 'express';
-import fs from 'node:fs/promises';
 import path from 'node:path';
 import { authenticate } from '../middleware/auth.js';
 import { Report } from '../models/Report.js';
-import { env } from '../config/env.js';
 import { HttpError } from '../middleware/error.js';
+import { openPrivateMediaStream } from '../services/private-media.service.js';
 
 const router = Router();
 
@@ -35,20 +34,17 @@ router.get('/:id', authenticate, async (req, res, next) => {
     if (!ref) throw new HttpError(404, 'Media reference missing');
 
     const safeFilename = path.basename(ref.filename);
-    const fullPath = path.resolve(env.privateUploadsDir, safeFilename);
-    if (!fullPath.startsWith(path.resolve(env.privateUploadsDir))) {
-      throw new HttpError(400, 'Invalid media path');
-    }
-
-    await fs.access(fullPath);
+    const mediaStream = await openPrivateMediaStream(safeFilename);
+    if (!mediaStream) throw new HttpError(404, 'Media file missing from private storage');
     res.setHeader('Content-Type', ref.mimeType);
     res.setHeader('Cache-Control', 'private, no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    return res.sendFile(fullPath);
+    mediaStream.once('error', (err) => {
+      if (res.headersSent) res.destroy(err);
+      else next(err);
+    });
+    return mediaStream.pipe(res);
   } catch (err) {
-    if (err.code === 'ENOENT') {
-      return next(new HttpError(404, 'Media file missing from private storage'));
-    }
     return next(err);
   }
 });

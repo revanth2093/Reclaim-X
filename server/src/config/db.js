@@ -4,6 +4,7 @@ import { env } from './env.js';
 import { logger } from '../utils/logger.js';
 
 let memoryServer = null;
+let connectionPromise = null;
 let dbStatus = {
   connected: false,
   mode: 'uninitialized',
@@ -14,6 +15,28 @@ export async function connectDb(overrideUri) {
   const targetUri = overrideUri !== undefined ? overrideUri : env.mongodbUri;
   mongoose.set('strictQuery', true);
 
+  if (mongoose.connection.readyState === 1) {
+    dbStatus = {
+      connected: true,
+      mode: dbStatus.mode === 'uninitialized' || dbStatus.mode === 'disconnected'
+        ? 'mongodb'
+        : dbStatus.mode,
+      error: null,
+    };
+    return dbStatus;
+  }
+  if (connectionPromise) return connectionPromise;
+
+  const pendingConnection = connectDbOnce(targetUri);
+  connectionPromise = pendingConnection;
+  try {
+    return await pendingConnection;
+  } finally {
+    if (connectionPromise === pendingConnection) connectionPromise = null;
+  }
+}
+
+async function connectDbOnce(targetUri) {
   if (targetUri) {
     try {
       await mongoose.connect(targetUri, {
@@ -36,7 +59,7 @@ export async function connectDb(overrideUri) {
           err = retryErr;
         }
       }
-      if (!env.allowInMemoryDb) {
+      if (!env.allowInMemoryDb || env.isVercel) {
         dbStatus = { connected: false, mode: 'mongodb', error: err.message };
         throw new Error(
           `MongoDB connection failed (${err.message}). Start MongoDB or verify MONGODB_URI in server/.env.`
@@ -49,10 +72,11 @@ export async function connectDb(overrideUri) {
   }
 
   const allowMem =
-    env.allowInMemoryDb ||
-    env.nodeEnv === 'test' ||
-    process.env.ALLOW_IN_MEMORY_DB === 'true' ||
-    process.env.NODE_ENV === 'test';
+    !env.isVercel &&
+    (env.allowInMemoryDb ||
+      env.nodeEnv === 'test' ||
+      process.env.ALLOW_IN_MEMORY_DB === 'true' ||
+      process.env.NODE_ENV === 'test');
 
   if (allowMem) {
     const { MongoMemoryServer } = await import('mongodb-memory-server');
@@ -68,17 +92,25 @@ export async function connectDb(overrideUri) {
 }
 
 export async function disconnectDb() {
-  await mongoose.disconnect();
-  if (memoryServer) {
-    await memoryServer.stop();
-    memoryServer = null;
+  if (connectionPromise) await connectionPromise.catch(() => {});
+  const currentMemoryServer = memoryServer;
+  memoryServer = null;
+  try {
+    await mongoose.disconnect();
+  } finally {
+    try {
+      if (currentMemoryServer) await currentMemoryServer.stop();
+    } finally {
+      connectionPromise = null;
+      dbStatus = { connected: false, mode: 'disconnected', error: null };
+    }
   }
-  dbStatus = { connected: false, mode: 'disconnected', error: null };
 }
 
 export function getDbStatus() {
   return {
     ...dbStatus,
+    error: dbStatus.error ? 'MongoDB connection unavailable' : null,
     readyState: mongoose.connection.readyState,
   };
 }

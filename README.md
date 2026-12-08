@@ -42,6 +42,8 @@ ALLOW_IN_MEMORY_DB=true
 ```
 > **Note**: When `ALLOW_IN_MEMORY_DB=true` and no local MongoDB daemon is running on `27017`, the server automatically boots an isolated in-memory MongoDB instance for local development. Because `npm run seed` runs as a separate CLI process, in-memory data created by `seed.js` does not persist across processes — use a persistent `MONGODB_URI` (local `mongod` or Atlas) when seeding separately, or start the server against your persistent MongoDB instance first.
 
+For Vercel, configure `MONGODB_URI`, `JWT_SECRET`, `HMAC_SECRET`, `GEMINI_API_KEY`, and `CLIENT_ORIGIN` as environment variables. API requests initialize and reuse the MongoDB connection; private image uploads use MongoDB GridFS, and the persistent investigation worker only starts with the local server.
+
 ### 3. Seed Fictional Demo Data (Persistent MongoDB)
 Set `SEED_STUDENT_PASSWORD`, `SEED_FINDER_PASSWORD`, and `SEED_ADMIN_PASSWORD` in `server/.env` before seeding. Use local-only passwords; the seed command refuses to run if any are unset.
 ```bash
@@ -69,4 +71,4 @@ npm run build
 ## Known Limitations (Hackathon MVP)
 - **Gemini API Dependency**: Live multimodal vision extraction and Gemini-phrased reasoning require a valid `GEMINI_API_KEY` in `server/.env`. When unconfigured or unreachable, `analysisStatus.status` is explicitly marked `FAILED` (retryable in the UI), matching falls back to a clearly labeled `lexical-baseline`, and reasoning/arbitration fall back to clearly labeled deterministic policies — AI output is never fabricated.
 - **Polling Updates**: Investigation timelines and alerts poll every 3.5–4.5 seconds instead of using WebSockets.
-- **Local Private Media**: Uploaded photos are stored on local disk inside `server/private-uploads/` (outside public static paths) and authenticated via `/api/media/:id`.
+- **Private Media**: Local development stores uploaded photos on disk inside `server/private-uploads/`; Vercel stores new uploads in MongoDB GridFS. Both are served only through the authenticated `/api/media/:id` route.

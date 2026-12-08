@@ -2,9 +2,10 @@ import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import { env } from './config/env.js';
-import { getDbStatus } from './config/db.js';
+import { connectDb, getDbStatus } from './config/db.js';
 import { checkGeminiHealth, getGeminiStatus } from './config/gemini.js';
 import { errorHandler, notFoundHandler } from './middleware/error.js';
+import { logger } from './utils/logger.js';
 
 import authRoutes from './routes/auth.routes.js';
 import reportRoutes from './routes/reports.routes.js';
@@ -32,6 +33,27 @@ export function createApp() {
   app.use(express.json({ limit: '2mb' }));
   app.use(express.urlencoded({ extended: true, limit: '2mb' }));
 
+  app.use('/api', async (req, res, next) => {
+    try {
+      await connectDb();
+    } catch (err) {
+      logger.error('MongoDB initialization failed for API request');
+      if (req.path === '/health') return next();
+      return res.status(503).json({
+        data: null,
+        error: 'Backend database is initializing; please retry shortly.',
+      });
+    }
+
+    if (req.path !== '/health' && !getDbStatus().connected) {
+      return res.status(503).json({
+        data: null,
+        error: 'Backend database is initializing; please retry shortly.',
+      });
+    }
+    return next();
+  });
+
   app.get('/api/health', async (req, res) => {
     const liveProbe = req.query.live === '1';
     const ai = liveProbe ? await checkGeminiHealth({ liveProbe: true }) : getGeminiStatus();
@@ -50,18 +72,6 @@ export function createApp() {
     });
   });
 
-  app.use('/api', (req, res, next) => {
-    if (req.path === '/health') return next();
-    const db = getDbStatus();
-    if (!db.connected) {
-      return res.status(503).json({
-        data: null,
-        error: 'Backend database is initializing; please retry shortly.',
-      });
-    }
-    return next();
-  });
-
   app.use('/api/auth', authRoutes);
   app.use('/api/reports', reportRoutes);
   app.use('/api/investigations', investigationRoutes);
@@ -76,3 +86,6 @@ export function createApp() {
 
   return app;
 }
+
+const app = createApp();
+export default app;

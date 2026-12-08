@@ -1,8 +1,8 @@
 import multer from 'multer';
 import crypto from 'node:crypto';
-import fs from 'node:fs/promises';
 import path from 'node:path';
-import { env } from '../config/env.js';
+import { savePrivateMedia, deletePrivateMedia } from '../services/private-media.service.js';
+import { logger } from '../utils/logger.js';
 
 const MAX_FILE_SIZE = 5 * 1024 * 1024; // 5MB
 
@@ -62,38 +62,45 @@ export const handleImageUpload = [
         return next();
       }
 
-      await fs.mkdir(env.privateUploadsDir, { recursive: true });
-      const saved = [];
-
+      const validatedFiles = [];
       for (const file of files) {
         const detected = detectImageMime(file.buffer);
         if (!detected) {
-          // Clean up any already written files in this request
-          await Promise.all(
-            saved.map((item) => fs.unlink(path.join(env.privateUploadsDir, item.filename)).catch(() => {}))
-          );
           return res.status(400).json({
             data: null,
             error: 'Unsupported or corrupted image file. Only valid JPEG, PNG, and WebP up to 5MB are allowed.',
           });
         }
-
         const mediaId = crypto.randomUUID();
         const filename = `${mediaId}${detected.ext}`;
-        const destPath = path.resolve(env.privateUploadsDir, filename);
-        if (!destPath.startsWith(path.resolve(env.privateUploadsDir))) {
-          return res.status(400).json({ data: null, error: 'Invalid upload path' });
-        }
-
-        await fs.writeFile(destPath, file.buffer);
-        saved.push({
+        validatedFiles.push({
           mediaId,
           filename,
           originalName: path.basename(file.originalname || filename).slice(0, 120),
           mimeType: detected.mimeType,
           size: file.size,
-          buffer: file.buffer, // passed to Vision agent if immediate, never persisted to DB
+          buffer: file.buffer,
         });
+      }
+
+      const saved = [];
+      try {
+        for (const item of validatedFiles) {
+          await savePrivateMedia(item);
+          saved.push(item);
+        }
+      } catch (storageError) {
+        const cleanupResults = await Promise.allSettled(
+          validatedFiles.map((item) => deletePrivateMedia(item.filename))
+        );
+        for (const result of cleanupResults) {
+          if (result.status === 'rejected') {
+            logger.error('Failed to clean up partially stored upload', {
+              error: result.reason.message,
+            });
+          }
+        }
+        throw storageError;
       }
 
       req.validatedMedia = saved;

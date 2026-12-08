@@ -1,7 +1,5 @@
-import fs from 'node:fs/promises';
-import path from 'node:path';
-import { env } from '../config/env.js';
 import { generateStructuredJson, generateTextEmbedding } from '../config/gemini.js';
+import { readPrivateMedia } from '../services/private-media.service.js';
 import { AGENT_PROMPTS } from './prompts/agentPrompts.js';
 import {
   normalizeVisionPayload,
@@ -16,9 +14,9 @@ export async function runVisionAgent(report) {
 
   // Load up to 2 private images from private-uploads
   for (const img of (report.imageRefs || []).slice(0, 2)) {
-    const filePath = path.resolve(env.privateUploadsDir, path.basename(img.filename));
     try {
-      const bytes = await fs.readFile(filePath);
+      const bytes = await readPrivateMedia(img.filename);
+      if (!bytes) continue;
       parts.push({
         inlineData: {
           mimeType: img.mimeType,

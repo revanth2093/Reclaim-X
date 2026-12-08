@@ -1,4 +1,3 @@
-import { createServer } from 'node:http';
 import { env, validateEnv } from './config/env.js';
 import { connectDb, disconnectDb } from './config/db.js';
 import { checkGeminiHealth } from './config/gemini.js';
@@ -14,8 +13,9 @@ let shutdownRequested = false;
 let geminiHealthController;
 let geminiHealthPromise;
 
-function listen(server, port) {
+function listen(app, port) {
   return new Promise((resolve, reject) => {
+    const server = app.listen(port);
     const onError = (err) => {
       server.removeListener('listening', onListening);
       reject(err);
@@ -29,12 +29,11 @@ function listen(server, port) {
           logger.error('HTTP server shutdown failed', { error: shutdownError.message });
         });
       });
-      resolve();
+      resolve(server);
     };
 
     server.once('error', onError);
     server.once('listening', onListening);
-    server.listen(port);
   });
 }
 
@@ -99,8 +98,7 @@ async function shutdown(signal) {
 async function startServer() {
   validateEnv();
 
-  httpServer = createServer(createApp());
-  await listen(httpServer, env.port);
+  httpServer = await listen(createApp(), env.port);
   const boundPort = httpServer.address()?.port;
   logger.info(`RECLAIM X API listening on http://localhost:${boundPort}`);
 

@@ -19,6 +19,7 @@ export const env = {
   clientOrigin: process.env.CLIENT_ORIGIN || 'http://localhost:5173',
   campusDefault: process.env.CAMPUS_DEFAULT || 'niat-main',
   allowInMemoryDb: process.env.ALLOW_IN_MEMORY_DB === 'true',
+  isVercel: process.env.VERCEL === '1' || process.env.VERCEL === 'true',
   serverRoot,
   privateUploadsDir: path.join(serverRoot, 'private-uploads'),
 };
