@@ -1,0 +1,11 @@
+:root {
+  --rx-walnut: #5B4632;
+  --rx-champagne: #F4D9A0;
+  --rx-amber: #C8792C;
+  --rx-ivory: #FFF9ED;
+  --rx-espresso: #241C15;
+  --rx-parchment: #FBF1DD;
+  --rx-border: rgba(91, 70, 50, 0.16);
+  --rx-grad-primary: linear-gradient(135deg, #5B4632, #C8792C);
+  --rx-grad-gold: linear-gradient(135deg, #F4D9A0, #C8792C);
+}

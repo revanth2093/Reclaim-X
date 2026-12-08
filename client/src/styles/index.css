@@ -1,0 +1,70 @@
+@import './tokens.css';
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    font-family: Manrope, system-ui, -apple-system, sans-serif;
+    background-color: var(--rx-ivory);
+    color: var(--rx-espresso);
+    background-image:
+      radial-gradient(at 15% 10%, rgba(244, 217, 160, 0.28) 0px, transparent 48%),
+      radial-gradient(at 88% 18%, rgba(200, 121, 44, 0.12) 0px, transparent 44%),
+      repeating-linear-gradient(
+        0deg,
+        rgba(91, 70, 50, 0.015) 0px,
+        rgba(91, 70, 50, 0.015) 1px,
+        transparent 1px,
+        transparent 3px
+      );
+    min-height: 100vh;
+  }
+
+  h1, h2, h3, .font-editorial {
+    font-family: 'Playfair Display', Georgia, serif;
+    letter-spacing: -0.015em;
+  }
+}
+
+.rx-btn-primary {
+  background: linear-gradient(135deg, #5B4632, #C8792C);
+  color: #FFF9ED;
+  transition: transform 0.2s ease, box-shadow 0.2s ease, filter 0.2s ease;
+}
+.rx-btn-primary:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 10px 26px -10px rgba(91, 70, 50, 0.45);
+  filter: brightness(1.04);
+}
+.rx-btn-primary:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.rx-btn-gold {
+  background: linear-gradient(135deg, #F4D9A0, #C8792C);
+  color: #241C15;
+  font-weight: 600;
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+.rx-btn-gold:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 10px 24px -10px rgba(200, 121, 44, 0.4);
+}
+
+.rx-card {
+  background: rgba(255, 249, 237, 0.88);
+  border: 1px solid rgba(91, 70, 50, 0.16);
+  box-shadow: 0 8px 28px -12px rgba(91, 70, 50, 0.15);
+  backdrop-filter: blur(8px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
