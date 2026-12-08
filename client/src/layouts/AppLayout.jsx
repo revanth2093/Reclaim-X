@@ -21,15 +21,16 @@ export function AppLayout() {
   const [unreadCount, setUnreadCount] = useState(0);
   const [mobileOpen, setMobileOpen] = useState(false);
 
-  const loadUnread = () => {
-    if (!user) return;
-    api
-      .getNotifications()
-      .then((d) => {
-        const unread = (d.notifications || []).filter((n) => !n.readAt).length;
-        setUnreadCount(unread);
-      })
-      .catch(() => {});
+  const loadUnread = async () => {
+    if (!user) return false;
+    try {
+      const data = await api.getNotifications();
+      const unread = (data.notifications || []).filter((notification) => !notification.readAt).length;
+      setUnreadCount(unread);
+      return true;
+    } catch {
+      return false;
+    }
   };
 
   useEffect(() => {

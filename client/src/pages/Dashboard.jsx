@@ -52,8 +52,10 @@ export default function Dashboard() {
       setIncomingFoundReports(incomingData.foundReports || []);
       setNotifications((notifData.notifications || []).slice(0, 5));
       setError('');
+      return true;
     } catch (err) {
       setError(err.message);
+      return false;
     } finally {
       setLoading(false);
     }

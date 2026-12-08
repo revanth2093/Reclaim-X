@@ -19,8 +19,8 @@ export function usePolling(callback, intervalMs = 4000, enabled = true) {
         if (cancelled) return;
         try {
           const result = await saved.current?.();
-          // Note: callbacks that catch internally won't reject; reset streak when call returns normally
-          if (result !== false) failureStreak = 0;
+          if (result === false) failureStreak += 1;
+          else failureStreak = 0;
         } catch {
           failureStreak += 1;
         }

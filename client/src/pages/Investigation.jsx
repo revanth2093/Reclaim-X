@@ -41,8 +41,10 @@ export default function Investigation() {
       setLostReport(caseRes.lostReport);
       setEvents(eventRes.events || []);
       setError('');
+      return true;
     } catch (err) {
       setError(err.message);
+      return false;
     } finally {
       setLoading(false);
     }

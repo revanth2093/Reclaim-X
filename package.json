@@ -8,7 +8,7 @@
     "client"
   ],
   "scripts": {
-    "dev": "node ./node_modules/concurrently/dist/bin/concurrently.js -n API,WEB -c yellow,cyan \"npm run dev --workspace=server\" \"npm run dev --workspace=client\"",
+    "dev": "node ./node_modules/concurrently/dist/bin/concurrently.js --kill-others-on-fail -n API,WEB -c yellow,cyan \"npm run dev --workspace=server\" \"npm run dev --workspace=client\"",
     "dev:server": "npm run dev --workspace=server",
     "dev:client": "npm run dev --workspace=client",
     "build": "npm run build --workspace=client",

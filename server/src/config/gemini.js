@@ -35,7 +35,7 @@ export function getGeminiStatus() {
   };
 }
 
-export async function checkGeminiHealth({ liveProbe = false } = {}) {
+export async function checkGeminiHealth({ liveProbe = false, signal } = {}) {
   if (!env.geminiApiKey || isTestEnvironment()) {
     lastHealth = {
       configured: false,
@@ -64,6 +64,7 @@ export async function checkGeminiHealth({ liveProbe = false } = {}) {
           responseMimeType: 'application/json',
           temperature: 0,
           maxOutputTokens: 32,
+          abortSignal: signal,
         },
       }),
       12000,
@@ -233,8 +234,9 @@ export async function generateTextEmbedding(text) {
 }
 
 function withTimeout(promise, ms, message) {
-  return Promise.race([
-    promise,
-    new Promise((_, reject) => setTimeout(() => reject(new Error(message)), ms)),
-  ]);
+  let timeoutId;
+  const timeout = new Promise((_, reject) => {
+    timeoutId = setTimeout(() => reject(new Error(message)), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timeoutId));
 }

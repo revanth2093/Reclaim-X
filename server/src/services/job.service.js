@@ -8,7 +8,8 @@ const LEASE_DURATION_MS = 45 * 1000;
 const POLL_INTERVAL_MS = 1800;
 
 let workerTimer = null;
-let isTickRunning = false;
+let workerStarted = false;
+let acceptsTicks = true;
 let activeTickPromise = null;
 
 export async function wakeCompatibleInvestigationsForFoundReport(foundReport) {
@@ -47,14 +48,15 @@ export async function wakeCompatibleInvestigationsForFoundReport(foundReport) {
 }
 
 export async function processPendingJobsOnce() {
-  if (activeTickPromise) {
-    await activeTickPromise;
-  }
-  activeTickPromise = runPendingJobsTick();
+  if (!acceptsTicks) return 0;
+  if (activeTickPromise) return activeTickPromise;
+
+  const tickPromise = runPendingJobsTick();
+  activeTickPromise = tickPromise;
   try {
-    return await activeTickPromise;
+    return await tickPromise;
   } finally {
-    activeTickPromise = null;
+    if (activeTickPromise === tickPromise) activeTickPromise = null;
   }
 }
 
@@ -153,24 +155,38 @@ async function runPendingJobsTick() {
 }
 
 export function startInvestigationWorker() {
-  if (workerTimer) return;
-  workerTimer = setInterval(async () => {
-    if (isTickRunning) return;
-    isTickRunning = true;
-    try {
-      await processPendingJobsOnce();
-    } catch (err) {
-      logger.error('Worker tick error', { error: err.message });
-    } finally {
-      isTickRunning = false;
-    }
-  }, POLL_INTERVAL_MS);
+  if (workerStarted) return;
+  workerStarted = true;
+  acceptsTicks = true;
+
+  const scheduleNextTick = () => {
+    if (!workerStarted) return;
+    workerTimer = setTimeout(async () => {
+      workerTimer = null;
+      if (!workerStarted) return;
+      try {
+        await processPendingJobsOnce();
+      } catch (err) {
+        logger.error('Worker tick error', { error: err.message });
+      }
+      scheduleNextTick();
+    }, POLL_INTERVAL_MS);
+    workerTimer.unref?.();
+  };
+
+  scheduleNextTick();
   logger.info('Durable investigation worker started');
 }
 
-export function stopInvestigationWorker() {
+export async function stopInvestigationWorker() {
+  workerStarted = false;
+  acceptsTicks = false;
   if (workerTimer) {
-    clearInterval(workerTimer);
+    clearTimeout(workerTimer);
     workerTimer = null;
   }
+  if (activeTickPromise) {
+    await activeTickPromise;
+  }
+  logger.info('Durable investigation worker stopped');
 }

@@ -58,6 +58,7 @@ Or in two separate terminals:
 npm run dev:server
 npm run dev:client
 ```
+The backend watcher restarts the server through an IPC shutdown handshake, waits for the listener, worker and MongoDB connection to close, then starts the replacement process.
 
 ### 5. Run Tests & Production Build
 ```bash
